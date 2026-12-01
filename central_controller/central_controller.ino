@@ -1,5 +1,3 @@
-//File 3: `LLEAP_TestBench_Sender.ino` (Flash to BOARD A)
-
 // import libraries 
 #include <WiFi.h>
 #include <esp_now.h>

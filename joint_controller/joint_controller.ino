@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <JointProtocol.h>
 #include <JointComms.h>
 
 // ---------------------------------------------------------------------------

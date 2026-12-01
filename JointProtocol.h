@@ -33,7 +33,7 @@ namespace lleap{
 
   // ESP-NOW transfers raw bytes so packet contains 30 bytes with no padding 
   struct __attribute__((packed)) JointPacket {
-    unit32_t magic; 
+    uint32_t magic; 
     uint8_t version; 
     PacketType type; 
     TrajectoryCommand command; 
