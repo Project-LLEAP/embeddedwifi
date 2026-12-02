@@ -5,11 +5,11 @@
 
 #include <Arduino.h>
 
-namespace lleap{
+namespace lleap {
   // both boards use same wifi channel 
   constexpr uint8_t kEspNowChannel = 1;
 
-  constexpr uint32_t kMessageMagic = 0x4C4C4541; 
+  constexpr uint32_t kMessageMagic = 0x4C4C4541; // "LLEA"
 
   // update when packet changes
   constexpr uint8_t kProtocolVersion = 3; 
@@ -20,6 +20,13 @@ namespace lleap{
     Heartbeat = 2, 
     Fault = 3, 
   }; 
+
+  enum JointIndex : uint8_t {
+    LEFT_HIP = 0,
+    LEFT_KNEE = 1,
+    RIGHT_HIP = 2,
+    RIGHT_KNEE = 3,
+  };
 
   // trajectory prepped by brain controller. joint controller uses positionFinal as its PID setpoint
   // retain other fields so future trajectory can use same packet 

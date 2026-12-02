@@ -23,7 +23,7 @@
 // ---------------------------------------------------------------------------
 
 // Replace with Board A's printed STA MAC address (not its Bluetooth MAC).
-const uint8_t BRAIN_MAC[6] = {0xA0, 0xB7, 0x65, 0x21, 0xEE, 0x9C};
+const uint8_t kBrainMac[6] = {0xA0, 0xB7, 0x65, 0x21, 0xEE, 0x9C};
 
 // ESCON command wiring.  These are signal pins only; never connect an ESP32
 // pin to the ESCON motor-power terminals.
@@ -154,6 +154,10 @@ void enableMotor() {
 // 5. Arduino setup and non-blocking application loop.
 // ---------------------------------------------------------------------------
 
+void onReceive(const esp_now_recv_info_t* info, const uint8_t* data, int length) {
+  comms.receive(info, data, length);
+}
+
 void setup() {
   Serial.begin(115200);
   delay(300);
@@ -162,7 +166,9 @@ void setup() {
   setupMotorOutputs();
   disableMotor();                 // The motor must start inhibited.
 
-  commsReady = comms.begin(BRAIN_MAC, immediateFaultStop);
+  commsReady = JointComms::initialize() &&
+               comms.begin(kBrainMac, immediateFaultStop) &&
+               esp_now_register_recv_cb(onReceive) == ESP_OK;
   Serial.println();
   Serial.println("LLEAP joint controller starting.");
   Serial.print("This joint board MAC: ");

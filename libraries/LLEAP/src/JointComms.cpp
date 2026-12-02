@@ -5,20 +5,16 @@
 #include <math.h>
 #include <string.h>
 
-JointComms* JointComms::instance_ = nullptr;
+bool JointComms::initialized_ = false;
 
-bool JointComms::begin(const uint8_t expectedPeerMac[6], FaultHook faultHook) {
-  memcpy(expectedPeerMac_, expectedPeerMac, sizeof(expectedPeerMac_));
-  faultHook_ = faultHook;
-  instance_ = this;
+bool JointComms::initialize() {
+  if (initialized_) return true;
 
-  // ESP-NOW uses the Wi-Fi radio, but it does not need an access point.
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
   delay(50);
 
-  if (esp_wifi_set_channel(lleap::kEspNowChannel,
-                           WIFI_SECOND_CHAN_NONE) != ESP_OK) {
+  if (esp_wifi_set_channel(lleap::kEspNowChannel, WIFI_SECOND_CHAN_NONE) != ESP_OK) {
     return false;
   }
 
@@ -26,20 +22,27 @@ bool JointComms::begin(const uint8_t expectedPeerMac[6], FaultHook faultHook) {
     return false;
   }
 
-  // Register the peer so this board may also send heartbeats or a fault.
-  if (esp_now_is_peer_exist(expectedPeerMac_)) {
-    esp_now_del_peer(expectedPeerMac_);
-  }
+  initialized_ = true;
+  return true;
+}
+
+bool JointComms::begin(const uint8_t expectedPeerMac[6],
+                       FaultHook faultHook) {
+  if (!initialized_ || registered_ || expectedPeerMac == nullptr) return false;
 
   esp_now_peer_info_t peerInfo = {};
-  memcpy(peerInfo.peer_addr, expectedPeerMac_, sizeof(expectedPeerMac_));
+  memcpy(peerInfo.peer_addr, expectedPeerMac, sizeof(peerInfo.peer_addr));
   peerInfo.channel = lleap::kEspNowChannel;
   peerInfo.encrypt = false;
-  if (esp_now_add_peer(&peerInfo) != ESP_OK) {
+  if (!esp_now_is_peer_exist(expectedPeerMac) &&
+      esp_now_add_peer(&peerInfo) != ESP_OK) {
     return false;
   }
 
-  return esp_now_register_recv_cb(onReceive) == ESP_OK;
+  memcpy(expectedPeerMac_, expectedPeerMac, sizeof(expectedPeerMac_));
+  faultHook_ = faultHook;
+  registered_ = true;
+  return true;
 }
 
 bool JointComms::sendCommand(const lleap::TrajectoryCommand& command,
@@ -93,19 +96,15 @@ uint32_t JointComms::lastValidPacketMs() const {
   return value;
 }
 
-void JointComms::onReceive(const esp_now_recv_info_t* receiveInfo,
-                           const uint8_t* incomingData,
-                           int length) {
-  if (instance_ != nullptr) {
-    instance_->handleReceive(receiveInfo, incomingData, length);
-  }
+bool JointComms::matchesMac(const uint8_t mac[6]) const {
+  return registered_ && mac != nullptr && memcmp(mac, expectedPeerMac_, 6) == 0;
 }
 
-void JointComms::handleReceive(const esp_now_recv_info_t* receiveInfo,
-                               const uint8_t* incomingData, int length) {
+void JointComms::receive(const esp_now_recv_info_t* receiveInfo,
+                         const uint8_t* incomingData, int length) {
   if (receiveInfo == nullptr || incomingData == nullptr ||
       length != sizeof(lleap::JointPacket) ||
-      memcmp(receiveInfo->src_addr, expectedPeerMac_, sizeof(expectedPeerMac_)) != 0) {
+      !matchesMac(receiveInfo->src_addr)) {
     return;
   }
 
@@ -155,6 +154,7 @@ void JointComms::handleReceive(const esp_now_recv_info_t* receiveInfo,
 bool JointComms::sendPacket(lleap::PacketType type,
                             const lleap::TrajectoryCommand& command,
                             uint32_t sequence) {
+  if (!registered_) return false;
   const lleap::JointPacket packet = {
     lleap::kMessageMagic, lleap::kProtocolVersion, type, command, sequence
   };

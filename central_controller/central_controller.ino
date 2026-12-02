@@ -1,92 +1,121 @@
-// import libraries 
 #include <WiFi.h>
-#include <esp_now.h>
-#include <esp_wifi.h>
+#include <JointProtocol.h>
+#include <JointComms.h>
 
-constexpr uint8_t ESPNOW_CHANNEL = 1;
-constexpr uint32_t JOINT_MESSAGE_MAGIC = 0x4C4C4541; // "LLEA"
-constexpr uint8_t JOINT_PROTOCOL_VERSION = 2;
+const uint8_t kJointCount = 4;
 
-// define message type 
-enum class JointMessageType : uint8_t { Data = 1, Fault = 2 };
-
-struct __attribute__((packed)) TrajectoryCommand { // data packets come with position, velocity, and duration info
-  float positionInitial; float velocityInitial;
-  float positionFinal;   float velocityFinal;
-  float duration;
+uint8_t jointMacs[kJointCount][6] = {
+  {0xA0, 0xB7, 0x65, 0x21, 0xEE, 0x9C}, // Left Hip
+  {0xA0, 0xB7, 0x65, 0x21, 0xEE, 0x9C}, // Left Knee
+  {0xA0, 0xB7, 0x65, 0x21, 0xEE, 0x9C}, // Right Hip
+  {0xA0, 0xB7, 0x65, 0x21, 0xEE, 0x9C}, // Right Knee
 };
 
-struct __attribute__((packed)) JointMessage {
-  uint32_t magic; uint8_t version; JointMessageType type;
-  TrajectoryCommand command; uint32_t sequence;
-};
-
-// TARGET MAC = Board B MAC Address
-uint8_t pidBoardMac[6] = { 0xE0, 0x8C, 0xFE, 0xF5, 0x7E, 0x64 }; 
+JointComms joints[kJointCount];
+bool commsReady = false;
 
 uint32_t sequence = 0;
 uint32_t testTimer = 0;
 int executionState = 0;
 
-// function to send data packet 
-void sendCommand(JointMessageType type, TrajectoryCommand cmd) {
-  JointMessage msg = { JOINT_MESSAGE_MAGIC, JOINT_PROTOCOL_VERSION, type, cmd, sequence++ };
-  esp_now_send(pidBoardMac, reinterpret_cast<uint8_t*>(&msg), sizeof(msg));
+void onReceive(const esp_now_recv_info_t* info, const uint8_t* data, int length) {
+  if (info == nullptr) return;
+
+  for (JointComms& joint : joints) {
+    if (joint.matchesMac(info->src_addr)) {
+      joint.receive(info, data, length);
+      return;
+    }
+  }
+}
+
+void sendCommandToAll(const lleap::TrajectoryCommand& command) {
+  for (uint8_t i = 0; i < kJointCount; ++i) {
+    if (!joints[i].sendCommand(command, sequence++)) {
+      Serial.print("Command send failed for joint ");
+      Serial.println(i);
+    }
+  }
 }
 
 void setup() {
   Serial.begin(115200);
-  WiFi.mode(WIFI_STA);
-  WiFi.disconnect();
-  delay(100);
-  esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  if (!JointComms::initialize()) {
+    Serial.println("ERROR: ESP-NOW initialization failed.");
+    return;
+  }
+  Serial.print("Central STA MAC: ");
+  Serial.println(WiFi.macAddress());
 
-  if (esp_now_init() != ESP_OK) return;
-  
-  esp_now_peer_info_t peerInfo = {};
-  memcpy(peerInfo.peer_addr, pidBoardMac, 6);
-  peerInfo.channel = ESPNOW_CHANNEL;
-  peerInfo.encrypt = false;
-  esp_now_add_peer(&peerInfo);
 
+  for (uint8_t joint = 0; joint < kJointCount; ++joint) {
+    for (uint8_t previous = 0; previous < joint; ++previous) {
+      if (joints[previous].matchesMac(jointMacs[joint])) {
+        Serial.print("ERROR: Duplicate MAC for joint ");
+        Serial.println(joint);
+        return;
+      }
+    }
+    if (!joints[joint].begin(jointMacs[joint])) {
+      Serial.print("ERROR: Could not register joint ");
+      Serial.print(joint);
+      Serial.println(". Check for duplicate MACs and peer setup errors.");
+      return;
+    }
+  }
+
+  // Peer configuration stays unchanged after reception starts.
+  if (esp_now_register_recv_cb(onReceive) != ESP_OK) {
+    Serial.println("ERROR: onReceive callback initialization failed.");
+    return;
+  }
+
+  commsReady = true;
   Serial.println("[BOARD A] Demo Master Controller Running...");
   testTimer = millis();
 }
 
 void loop() {
-  uint32_t elapsed = millis() - testTimer;
+  if (!commsReady) return;
+  const uint32_t elapsed = millis() - testTimer;
 
-  // Automated script mimicking a real gait progression ending in an incident trip
+  // Existing bench demo: three fixed targets, then an intentional fault.
+  // These targets must be checked against each joint's safe bench range.
   if (elapsed >= 5000) {
     testTimer = millis();
     executionState++;
 
     if (executionState == 1) {
-      Serial.println(">> Pushing Profile Milestone 1: Target 45°");
-      sendCommand(JointMessageType::Data, {0.0f, 0.0f, 45.0f, 0.0f, 1.0f});
-    } 
-    else if (executionState == 2) {
-      Serial.println(">> Pushing Profile Milestone 2: Target 90°");
-      sendCommand(JointMessageType::Data, {45.0f, 0.0f, 90.0f, 0.0f, 1.0f});
-    } 
-    else if (executionState == 3) {
-      Serial.println(">> Pushing Profile Milestone 3: Target 15°");
-      sendCommand(JointMessageType::Data, {90.0f, 0.0f, 15.0f, 0.0f, 1.0f});
-    } 
-    else if (executionState == 4) {
-      Serial.println("!!!!! DEMO FLIGHT CRITICAL FAULT INJECTION !!!!!");
-      // Fire 3 quick successive packets to overcome any radio packet drop noise
-      for(int i=0; i<3; i++) {
-        sendCommand(JointMessageType::Fault, {0,0,0,0,0});
+      Serial.println(">> All joints: target 45 deg");
+      sendCommandToAll({0.0f, 0.0f, 45.0f, 0.0f, 1.0f});
+    } else if (executionState == 2) {
+      Serial.println(">> All joints: target 90 deg");
+      sendCommandToAll({45.0f, 0.0f, 90.0f, 0.0f, 1.0f});
+    } else if (executionState == 3) {
+      Serial.println(">> All joints: target 15 deg");
+      sendCommandToAll({90.0f, 0.0f, 15.0f, 0.0f, 1.0f});
+    } else if (executionState == 4) {
+      Serial.println("DEMO FAULT INJECTION: stopping all joints.");
+      for (uint8_t repeat = 0; repeat < 3; ++repeat) {
+        for (uint8_t i = 0; i < kJointCount; ++i) {
+          if (!joints[i].sendFault(sequence++)) {
+            Serial.print("Fault send failed for joint ");
+            Serial.println(i);
+          }
+        }
       }
     }
   }
 
-  // Regular continuous synchronization heartbeat (Keep-Alive window safety)
+  // A heartbeat refreshes link health without overwriting the target.
   static uint32_t lastHeartbeat = 0;
   if (millis() - lastHeartbeat >= 100 && executionState < 4) {
     lastHeartbeat = millis();
-    // Neutral telemetry update to maintain safe network watchdog connectivity
-    sendCommand(JointMessageType::Data, {0,0, 0.0f, 0,0}); 
+    for (uint8_t i = 0; i < kJointCount; ++i) {
+      if (!joints[i].sendHeartbeat(sequence++)) {
+        Serial.print("Heartbeat send failed for joint ");
+        Serial.println(i);
+      }
+    }
   }
 }
