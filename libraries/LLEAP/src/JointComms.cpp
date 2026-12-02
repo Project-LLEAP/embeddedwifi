@@ -7,18 +7,22 @@
 
 bool JointComms::initialized_ = false;
 
-bool JointComms::initialize() {
-  if (initialized_) return true;
+bool JointComms::initialize()
+{
+  if (initialized_)
+    return true;
 
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
   delay(50);
 
-  if (esp_wifi_set_channel(lleap::kEspNowChannel, WIFI_SECOND_CHAN_NONE) != ESP_OK) {
+  if (esp_wifi_set_channel(lleap::kEspNowChannel, WIFI_SECOND_CHAN_NONE) != ESP_OK)
+  {
     return false;
   }
 
-  if (esp_now_init() != ESP_OK) {
+  if (esp_now_init() != ESP_OK)
+  {
     return false;
   }
 
@@ -26,16 +30,18 @@ bool JointComms::initialize() {
   return true;
 }
 
-bool JointComms::begin(const uint8_t expectedPeerMac[6],
-                       FaultHook faultHook) {
-  if (!initialized_ || registered_ || expectedPeerMac == nullptr) return false;
+bool JointComms::begin(const uint8_t expectedPeerMac[6], FaultHook faultHook)
+{
+  if (!initialized_ || registered_ || expectedPeerMac == nullptr)
+    return false;
 
   esp_now_peer_info_t peerInfo = {};
   memcpy(peerInfo.peer_addr, expectedPeerMac, sizeof(peerInfo.peer_addr));
   peerInfo.channel = lleap::kEspNowChannel;
   peerInfo.encrypt = false;
   if (!esp_now_is_peer_exist(expectedPeerMac) &&
-      esp_now_add_peer(&peerInfo) != ESP_OK) {
+      esp_now_add_peer(&peerInfo) != ESP_OK)
+  {
     return false;
   }
 
@@ -45,25 +51,30 @@ bool JointComms::begin(const uint8_t expectedPeerMac[6],
   return true;
 }
 
-bool JointComms::sendCommand(const lleap::TrajectoryCommand& command,
-                             uint32_t sequence) {
+bool JointComms::sendCommand(const lleap::TrajectoryCommand &command,
+                             uint32_t sequence)
+{
   return sendPacket(lleap::PacketType::Command, command, sequence);
 }
 
-bool JointComms::sendHeartbeat(uint32_t sequence) {
+bool JointComms::sendHeartbeat(uint32_t sequence)
+{
   const lleap::TrajectoryCommand emptyCommand = {};
   return sendPacket(lleap::PacketType::Heartbeat, emptyCommand, sequence);
 }
 
-bool JointComms::sendFault(uint32_t sequence) {
+bool JointComms::sendFault(uint32_t sequence)
+{
   const lleap::TrajectoryCommand emptyCommand = {};
   return sendPacket(lleap::PacketType::Fault, emptyCommand, sequence);
 }
 
-bool JointComms::takeCommand(lleap::TrajectoryCommand& command,
-                             uint32_t& sequence) {
+bool JointComms::takeCommand(lleap::TrajectoryCommand &command,
+                             uint32_t &sequence)
+{
   portENTER_CRITICAL(&dataMutex_);
-  if (!commandPending_) {
+  if (!commandPending_)
+  {
     portEXIT_CRITICAL(&dataMutex_);
     return false;
   }
@@ -75,57 +86,67 @@ bool JointComms::takeCommand(lleap::TrajectoryCommand& command,
   return true;
 }
 
-bool JointComms::estopLatched() const {
+bool JointComms::estopLatched() const
+{
   portENTER_CRITICAL(&dataMutex_);
   const bool value = estopLatched_;
   portEXIT_CRITICAL(&dataMutex_);
   return value;
 }
 
-bool JointComms::hasReceivedCommand() const {
+bool JointComms::hasReceivedCommand() const
+{
   portENTER_CRITICAL(&dataMutex_);
   const bool value = hasReceivedCommand_;
   portEXIT_CRITICAL(&dataMutex_);
   return value;
 }
 
-uint32_t JointComms::lastValidPacketMs() const {
+uint32_t JointComms::lastValidPacketMs() const
+{
   portENTER_CRITICAL(&dataMutex_);
   const uint32_t value = lastValidPacketMs_;
   portEXIT_CRITICAL(&dataMutex_);
   return value;
 }
 
-bool JointComms::matchesMac(const uint8_t mac[6]) const {
+bool JointComms::matchesMac(const uint8_t mac[6]) const
+{
   return registered_ && mac != nullptr && memcmp(mac, expectedPeerMac_, 6) == 0;
 }
 
-void JointComms::receive(const esp_now_recv_info_t* receiveInfo,
-                         const uint8_t* incomingData, int length) {
+void JointComms::receive(const esp_now_recv_info_t *receiveInfo,
+                         const uint8_t *incomingData, int length)
+{
   if (receiveInfo == nullptr || incomingData == nullptr ||
       length != sizeof(lleap::JointPacket) ||
-      !matchesMac(receiveInfo->src_addr)) {
+      !matchesMac(receiveInfo->src_addr))
+  {
     return;
   }
 
   lleap::JointPacket packet;
   memcpy(&packet, incomingData, sizeof(packet));
   if (packet.magic != lleap::kMessageMagic ||
-      packet.version != lleap::kProtocolVersion) {
+      packet.version != lleap::kProtocolVersion)
+  {
     return;
   }
 
-  if (packet.type == lleap::PacketType::Fault) {
+  if (packet.type == lleap::PacketType::Fault)
+  {
     portENTER_CRITICAL(&dataMutex_);
     estopLatched_ = true;
     commandPending_ = false;
     portEXIT_CRITICAL(&dataMutex_);
-    if (faultHook_ != nullptr) faultHook_();
+    if (faultHook_ != nullptr)
+      faultHook_();
     return;
   }
 
   if (packet.type != lleap::PacketType::Command &&
-      packet.type != lleap::PacketType::Heartbeat) {
+      packet.type != lleap::PacketType::Heartbeat)
+  {
     return;
   }
   if (packet.type == lleap::PacketType::Command &&
@@ -133,15 +154,18 @@ void JointComms::receive(const esp_now_recv_info_t* receiveInfo,
        !isfinite(packet.command.velocityInitialDegPerSec) ||
        !isfinite(packet.command.positionFinalDeg) ||
        !isfinite(packet.command.velocityFinalDegPerSec) ||
-       !isfinite(packet.command.durationSec) || packet.command.durationSec < 0.0f)) {
+       !isfinite(packet.command.durationSec) || packet.command.durationSec < 0.0f))
+  {
     return;
   }
 
   const uint32_t nowMs = millis();
   portENTER_CRITICAL(&dataMutex_);
-  if (!estopLatched_) {
+  if (!estopLatched_)
+  {
     lastValidPacketMs_ = nowMs;
-    if (packet.type == lleap::PacketType::Command) {
+    if (packet.type == lleap::PacketType::Command)
+    {
       latestCommand_ = packet.command;
       latestCommandSequence_ = packet.sequence;
       commandPending_ = true;
@@ -152,12 +176,13 @@ void JointComms::receive(const esp_now_recv_info_t* receiveInfo,
 }
 
 bool JointComms::sendPacket(lleap::PacketType type,
-                            const lleap::TrajectoryCommand& command,
-                            uint32_t sequence) {
-  if (!registered_) return false;
+                            const lleap::TrajectoryCommand &command,
+                            uint32_t sequence)
+{
+  if (!registered_)
+    return false;
   const lleap::JointPacket packet = {
-    lleap::kMessageMagic, lleap::kProtocolVersion, type, command, sequence
-  };
-  return esp_now_send(expectedPeerMac_, reinterpret_cast<const uint8_t*>(&packet),
+      lleap::kMessageMagic, lleap::kProtocolVersion, type, command, sequence};
+  return esp_now_send(expectedPeerMac_, reinterpret_cast<const uint8_t *>(&packet),
                       sizeof(packet)) == ESP_OK;
 }
